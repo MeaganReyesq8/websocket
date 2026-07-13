@@ -1,0 +1,50 @@
+--- a/conn.go
++++ b/conn.go
+@@ -45,6 +45,9 @@
+ func (c *Conn) WriteMessage(ctx context.Context, messageType int, data []byte) error {
++	select {
++	case <-ctx.Done():
++		return ctx.Err()
++	default:
++	}
++
+ 	c.writeMu.Lock()
+ 	defer c.writeMu.Unlock()
+ 
+@@ -52,6 +55,9 @@
+ 		return ErrConnClosed
+ 	}
++
++	if err := ctx.Err(); err != nil {
++		return err
++	}
+ 
+ 	return c.conn.WriteMessage(messageType, data)
+ }
+@@ -62,9 +68,18 @@
+ func (c *Conn) Close() error {
+ 	c.closeMu.Lock()
++	select {
++	case <-c.closed:
++		c.closeMu.Unlock()
++		return ErrConnClosed
++	default:
++		close(c.closed)
++		c.closeMu.Unlock()
++	}
++
+ 	c.writeMu.Lock()
+ 	defer c.writeMu.Unlock()
+ 
+-	if err := c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")); err != nil {
++	if err := c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")); err != nil && !isClosedErr(err) {
+ 		return err
+ 	}
+ 
+@@ -72,3 +87,7 @@
+ 	return c.conn.Close()
+ }
++
++func isClosedErr(err error) bool {
++	return err != nil && (strings.Contains(err.Error(), "use of closed network connection") || err == net.ErrClosed)
++}
